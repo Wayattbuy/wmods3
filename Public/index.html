@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<!-- Importation du SDK Supabase -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  :root{ --bg:#15171c; --card:#20232b; --text:#e9eaed; --accent:#f0703c; --border:#2b2f38;}
+  body{ margin:0; font-family:Segoe UI, sans-serif; background:var(--bg); color:var(--text); }
+  .hidden { display: none !important; }
+  .container { display:flex; height:100vh; }
+  .sidebar { width:250px; background:#191b21; padding:20px; border-right:1px solid var(--border); }
+  .content { flex:1; padding:20px; overflow-y:auto; }
+  input, textarea, button, select { width:100%; padding:10px; margin:5px 0; border-radius:6px; border:1px solid var(--border); background:var(--card); color:var(--text); }
+  button { background:var(--accent); border:none; cursor:pointer; font-weight:bold; }
+  button:hover { filter:brightness(1.2); }
+  .mod-card, .profile-card { border:1px solid var(--border); padding:15px; border-radius:8px; margin-bottom:15px; background:var(--card); }
+  .flex-row { display:flex; gap:10px; margin-top:10px;}
+  .flex-row button { margin:0; }
+  .like-btn { background: transparent; border: 1px solid var(--accent); color: var(--accent); }
+</style>
+</head>
+<body>
+
+<!-- VUE AUTHENTIFICATION -->
+<div id="view-auth" class="content">
+  <h2>Connexion / Inscription</h2>
+  <input type="email" id="auth-email" placeholder="Adresse Email">
+  <input type="password" id="auth-password" placeholder="Mot de passe">
+  <input type="text" id="auth-pseudo" placeholder="Ton pseudo (seulement pour l'inscription)">
+  <div class="flex-row">
+    <button onclick="login()">Se Connecter</button>
+    <button onclick="register()" style="background:transparent; border:1px solid var(--accent)">S'inscrire</button>
+  </div>
+</div>
+
+<!-- VUE PRINCIPALE -->
+<div id="view-main" class="container hidden">
+  <div class="sidebar">
+    <h3 id="user-name">Wmods</h3>
+    <button onclick="showView('mods')">Explorer les Mods</button>
+    <button onclick="showView('upload')">Uploader un Mod</button>
+    <button onclick="showView('profiles')">Mes Profils</button>
+    <br><br>
+    <button onclick="logout()" style="background:#e6584d;">Déconnexion</button>
+  </div>
+  
+  <div id="content-mods" class="content hidden"><h2>Liste des Mods</h2><div id="mods-list"></div></div>
+  <div id="content-upload" class="content hidden">
+    <h2>Uploader un Mod</h2>
+    <input type="text" id="up-title" placeholder="Titre du Mod">
+    <textarea id="up-desc" placeholder="Description"></textarea>
+    <input type="file" id="up-file" accept=".zip">
+    <button onclick="uploadMod()">Mettre en ligne</button>
+  </div>
+  <div id="content-profiles" class="content hidden">
+    <h2>Mes Profils</h2>
+    <input type="text" id="prof-name" placeholder="Nom du nouveau profil">
+    <button onclick="createProfile()">Créer Profil</button>
+    <div id="profiles-list" style="margin-top:20px;"></div>
+  </div>
+</div>
+
+<script>
+  // ==========================================
+  // CONFIGURATION SUPABASE (A REMPLACER !)
+  // ==========================================
+  const supabaseUrl = 'TON_URL_SUPABASE'; 
+  const supabaseKey = 'TA_CLE_ANON';
+  const supabase = window.supabase.createClient(supabaseUrl, supabaseKey);
+
+  let currentUser = null;
+  let userProfiles = [];
+
+  function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  // --- NAVIGATION ---
+  function showView(view) {
+    document.getElementById('content-mods').classList.add('hidden');
+    document.getElementById('content-upload').classList.add('hidden');
+    document.getElementById('content-profiles').classList.add('hidden');
+    document.getElementById('content-' + view).classList.remove('hidden');
+    if(view === 'mods') loadMods();
+    if(view === 'profiles') loadProfiles();
+  }
+
+  // --- AUTHENTIFICATION ---
+  async function checkSession() {
+    const { data } = await supabase.auth.getSession();
+    if(data.session) {
+      currentUser = data.session.user;
+      document.getElementById('view-auth').classList.add('hidden');
+      document.getElementById('view-main').classList.remove('hidden');
+      document.getElementById('user-name').innerText = currentUser.user_metadata.pseudo || currentUser.email;
+      showView('mods');
+    }
+  }
+
+  async function register() {
+    const email = document.getElementById('auth-email').value;
+    const password = document.getElementById('auth-password').value;
+    const pseudo = document.getElementById('auth-pseudo').value;
+    const { data, error } = await supabase.auth.signUp({ email, password, options: { data: { pseudo } } });
+    if(error) { alert(error.message); return; }
+    if(!data.session) {
+      alert("Compte créé ! Vérifie ta boîte mail si nécessaire ou connecte-toi.");
+      return;
+    }
+    checkSession();
+  }
+
+  async function login() {
+    const email = document.getElementById('auth-email').value;
+    const password = document.getElementById('auth-password').value;
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    if(error) alert(error.message); else checkSession();
+  }
+
+  async function logout() {
+    await supabase.auth.signOut();
+    location.reload();
+  }
+
+  // --- PROFILS ---
+  async function loadProfiles() {
+    const { data } = await supabase.from('profiles').select('*').eq('user_id', currentUser.id);
+    userProfiles = data || [];
+    const html = userProfiles.map(p => `<div class="profile-card"><b>${escapeHtml(p.name)}</b> (Mod ID: ${escapeHtml(p.mod_id || 'Aucun')})</div>`).join('');
+    document.getElementById('profiles-list').innerHTML = html;
+  }
+
+  async function createProfile() {
+    const name = document.getElementById('prof-name').value;
+    if(!name) return;
+    await supabase.from('profiles').insert([{ name, user_id: currentUser.id }]);
+    document.getElementById('prof-name').value = '';
+    loadProfiles();
+  }
+
+  // --- MODS (Upload, Lecture, Like, Install) ---
+  async function uploadMod() {
+    const title = document.getElementById('up-title').value;
+    const desc = document.getElementById('up-desc').value;
+    const file = document.getElementById('up-file').files[0];
+    if(!title || !file) return alert('Titre et fichier requis');
+
+    const fileName = `${Date.now()}_${file.name}`;
+    const { data: uploadData, error: uploadErr } = await supabase.storage.from('mods').upload(fileName, file);
+    if(uploadErr) return alert(uploadErr.message);
+
+    const { data: urlData } = supabase.storage.from('mods').getPublicUrl(fileName);
+    const pseudo = currentUser.user_metadata.pseudo || 'Anonyme';
+
+    await supabase.from('mods').insert([{
+      title, description: desc, zip_url: urlData.publicUrl, creator_id: currentUser.id, creator_name: pseudo
+    }]);
+    
+    alert('Mod uploadé avec succès !');
+    showView('mods');
+  }
+
+  async function loadMods() {
+    const { data } = await supabase.from('mods').select('*').order('created_at', { ascending: false });
+    await loadProfiles(); 
+    
+    let profOptions = userProfiles.map(p => `<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)}</option>`).join('');
+
+    const html = (data||[]).map(m => `
+      <div class="mod-card">
+        <h3>${escapeHtml(m.title)} <small>par ${escapeHtml(m.creator_name)}</small></h3>
+        <p>${escapeHtml(m.description)}</p>
+        <p>❤️ ${m.likes_count} likes</p>
+        <div class="flex-row">
+          <button class="like-btn" data-mod-id="${escapeHtml(m.id)}" onclick="likeMod(this.dataset.modId)">Liker</button>
+          
+          <select id="sel-${escapeHtml(m.id)}" style="width:150px;">${profOptions}</select>
+          <button data-zip-url="${escapeHtml(m.zip_url)}" data-mod-id="${escapeHtml(m.id)}" onclick="installMod(this.dataset.zipUrl, this.dataset.modId)">Installer</button>
+        </div>
+      </div>
+    `).join('');
+    document.getElementById('mods-list').innerHTML = html;
+  }
+
+  async function likeMod(modId) {
+    const { error } = await supabase.from('likes').insert([{ user_id: currentUser.id, mod_id: modId }]);
+    if(!error) {
+      const { data } = await supabase.from('mods').select('likes_count').eq('id', modId).single();
+      await supabase.from('mods').update({ likes_count: data.likes_count + 1 }).eq('id', modId);
+      loadMods();
+    } else { alert("Tu as déjà liké ce mod !"); }
+  }
+
+  function installMod(url, modId) {
+    const selectBox = document.getElementById(`sel-${modId}`);
+    if(!selectBox || !selectBox.value) return alert("Crée un profil d'abord !");
+    const profileName = selectBox.value;
+    
+    window.chrome.webview.postMessage("install|" + url + "|" + profileName);
+  }
+
+  window.chrome.webview.addEventListener('message', event => {
+    alert(event.data);
+  });
+
+  checkSession();
+
+  // --- EXPOSITION GLOBALE POUR WEBVIEW2 ---
+  window.showView = showView;
+  window.login = login;
+  window.register = register;
+  window.logout = logout;
+  window.createProfile = createProfile;
+  window.uploadMod = uploadMod;
+  window.likeMod = likeMod;
+  window.installMod = installMod;
+</script>
+</body>
+</html>
